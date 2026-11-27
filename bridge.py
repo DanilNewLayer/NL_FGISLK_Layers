@@ -1,0 +1,254 @@
+# -*- coding: utf-8 -*-
+"""Локальный WMS-мост для публичной карты ФГИС ЛК.
+
+Зачем мост:
+* GeoServer `pub.fgislk.gov.ru` отдаёт 403, если в User-Agent есть «QGIS»;
+* сертификат сайта не входит в стандартное хранилище QGIS/Windows.
+
+Мост слушает 127.0.0.1, проксирует WMS с браузерным User-Agent и
+непроверяемым TLS (публичные слои только читаются), а в GetCapabilities
+переписывает абсолютные ссылки на локальный адрес.
+"""
+
+from __future__ import annotations
+
+import gzip
+import http.server
+import re
+import socket
+import ssl
+import threading
+import urllib.error
+import urllib.request
+
+DEFAULT_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+UPSTREAM = "https://pub.fgislk.gov.ru/map/geo/geoserver"
+PREFIX = "/fgis"
+TILE_SOURCES = {
+    "eeko-orto": (
+        "https://pub.fgislk.gov.ru/plk/mapproxy-eeko/wmts/"
+        "eeko-orto/webmercator/{z}/{x}/{y}.png"
+    ),
+    "eeko-topo": (
+        "https://pub.fgislk.gov.ru/plk/mapproxy-eeko/wmts/"
+        "eeko-topo/webmercator/{z}/{x}/{y}.png"
+    ),
+}
+_UPSTREAM_RE = re.compile(
+    r"https?://pub\.fgislk\.gov\.ru/map/geo/geoserver", re.IGNORECASE
+)
+_LEGEND_RE = re.compile(
+    r"https?://pub\.fgislk\.gov\.ru(?::443)?"
+    r"/plk/geoservermaster/geoserver/(?:ows|wms)?",
+    re.IGNORECASE,
+)
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "FgislkBridge/1.0"
+
+    def log_message(self, fmt, *args):  # тишина в консоли QGIS
+        return
+
+    def do_GET(self):
+        if self._is_tile():
+            self._tile("GET")
+        else:
+            self._proxy("GET")
+
+    def do_HEAD(self):
+        if self._is_tile():
+            self._tile("HEAD")
+        else:
+            self._proxy("HEAD")
+
+    def _is_tile(self) -> bool:
+        return self.path.startswith(PREFIX + "/tiles/")
+
+    def _tile(self, method: str):
+        path = self.path.split("?", 1)[0]
+        parts = [part for part in path.split("/") if part]
+        # fgis / tiles / <key> / <z> / <x> / <y>.png
+        if len(parts) != 6 or parts[0] != PREFIX.strip("/") or parts[1] != "tiles":
+            self._send_empty(404)
+            return
+        key, raw_z, raw_x, raw_y = parts[2], parts[3], parts[4], parts[5]
+        template = TILE_SOURCES.get(key)
+        if template is None:
+            self._send_empty(404)
+            return
+        y_text, _, extension = raw_y.partition(".")
+        if extension != "png":
+            self._send_empty(404)
+            return
+        try:
+            z, x, y = int(raw_z), int(raw_x), int(y_text)
+        except (TypeError, ValueError):
+            self._send_empty(400)
+            return
+        if z < 0 or z > 22 or x < 0 or y < 0:
+            self._send_empty(404)
+            return
+        url = template.format(z=z, x=x, y=y)
+        try:
+            request = urllib.request.Request(url)
+            request.add_header("User-Agent", DEFAULT_UA)
+            request.add_header("Referer", "https://pub.fgislk.gov.ru/map/")
+            request.add_header("Accept", "image/png,image/*;q=0.8,*/*;q=0.5")
+            with self.server.opener.open(request, timeout=self.server.timeout) as response:
+                data = response.read()
+                status = response.status
+                headers = response.headers
+        except urllib.error.HTTPError as exc:
+            self._send_empty(exc.code)
+            return
+        except Exception:  # noqa: BLE001
+            self._send_empty(502)
+            return
+        self.send_response(status)
+        self.send_header("Content-Type", headers.get("Content-Type", "image/png"))
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "max-age=86400")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if method != "HEAD":
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+
+    def _send_empty(self, status: int):
+        self.send_response(status)
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def _proxy(self, method: str):
+        path = self.path
+        if path.startswith(PREFIX):
+            path = path[len(PREFIX):]
+        if not path.startswith("/"):
+            path = "/" + path
+        url = UPSTREAM + path
+
+        request = urllib.request.Request(url, method=method)
+        request.add_header("User-Agent", DEFAULT_UA)
+        request.add_header("Referer", "https://pub.fgislk.gov.ru/map/")
+        request.add_header("Accept", "*/*")
+        request.add_header("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.8")
+        request.add_header("Accept-Encoding", "identity")
+
+        try:
+            response = self.server.opener.open(request, timeout=self.server.timeout)
+            status = response.status
+            headers = response.headers
+            data = response.read()
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            headers = exc.headers
+            data = exc.read()
+        except Exception as exc:  # noqa: BLE001
+            message = f"bridge error: {exc}".encode("utf-8", "replace")
+            self.send_response(502)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Length", str(len(message)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if method != "HEAD":
+                self.wfile.write(message)
+            return
+
+        if headers.get("Content-Encoding", "").lower() == "gzip":
+            try:
+                data = gzip.decompress(data)
+            except OSError:
+                pass
+
+        try:
+            log = getattr(self.server, "request_log", None)
+            if log is not None:
+                log.append((self.path, status, len(data)))
+                if len(log) > 200:
+                    del log[:100]
+        except Exception:  # noqa: BLE001
+            pass
+
+        content_type = headers.get("Content-Type", "")
+        if any(token in content_type.lower() for token in ("xml", "json", "text")):
+            data = _rewrite(data, self.server.mount_url)
+
+        self.send_response(status)
+        if content_type:
+            self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if method != "HEAD":
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+
+
+def _rewrite(data: bytes, mount_url: str) -> bytes:
+    text = None
+    for encoding in ("utf-8", "cp1251"):
+        try:
+            text = data.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text is None:
+        return data
+    text = _LEGEND_RE.sub(mount_url.rstrip("/") + "/wms", text)
+    text = _UPSTREAM_RE.sub(mount_url.rstrip("/"), text)
+    return text.encode("utf-8")
+
+
+class BridgeServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, port: int = 8897, host: str = "127.0.0.1",
+                 timeout: float = 45.0):
+        super().__init__((host, port), _Handler)
+        self.timeout = timeout
+        context = ssl._create_unverified_context()
+        self.opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=context)
+        )
+        self.mount_url = f"http://{host}:{self.server_address[1]}{PREFIX}"
+        self.request_log = []
+        self._thread = None
+
+    def start(self):
+        self._thread = threading.Thread(
+            target=self.serve_forever, name="fgislk-bridge", daemon=True
+        )
+        self._thread.start()
+        return self
+
+    def stop(self):
+        try:
+            self.shutdown()
+        finally:
+            self.server_close()
+
+    @property
+    def port(self) -> int:
+        return self.server_address[1]
+
+    def wms_url(self) -> str:
+        return self.mount_url + "/wms"
+
+
+def free_port(start: int = 8897, limit: int = 50) -> int:
+    for port in range(start, start + limit):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            if sock.connect_ex(("127.0.0.1", port)) != 0:
+                return port
+    raise RuntimeError("нет свободного порта для WMS-моста")

@@ -1,0 +1,26 @@
+[general]
+name=NL_FGISLK_Layers
+qgisMinimumVersion=3.22
+qgisMaximumVersion=3.99
+description=Forest layers of the public FGIS LK map (pub.fgislk.gov.ru): 55 WMS layers in 4 sections with the portal's colours, outlines and labels, two EEKO basemaps, and vector loading with attributes by map or layer extent, including tree species (`tree_species`) for taxation units. The 1 km² manual-selection limit is bypassed by adaptive WFS tiling. NSPD layers and OpenStreetMap are not included.
+version=1.1.0
+author=Architect Danil Marzaev
+email=newlayer@ro.ru
+
+about=NL_FGISLK_Layers connects the forest layers of the public FGIS LK map (pub.fgislk.gov.ru/map) to QGIS. The catalogue repeats the four sections of the portal: base layers, publicly available information, forest management and thematic maps — 55 layers in total, including forestry boundaries, forest quarters, taxation units, forest plots, clearcuts, fires, forest roads, protective forests, forest management and monitoring data. Layers are loaded as WMS through a local bridge, so colours, outlines and labels are rendered by the portal's GeoServer exactly as on the site. Two EEKO basemaps are available: orthophotos and the digital topographic map. A second tab loads vector features with attributes by the current map extent or a layer extent, including the dominant tree species (`tree_species`) for taxation units. It uses WFS INTERSECTS and automatically splits dense tiles by the 1001-feature cap, so the portal's 1 km² manual-selection limit is bypassed. NSPD layers, NSPD basemaps and OpenStreetMap are intentionally not included. / Плагин подключает лесные слои публичной карты ФГИС ЛК (pub.fgislk.gov.ru/map) в QGIS. Каталог повторяет четыре раздела портала: базовые слои, общедоступные сведения, лесоустройство и тематические карты — всего 55 слоёв: границы лесничеств и участковых лесничеств, лесные кварталы, лесотаксационные выделы, лесные участки и их части, лесосеки, пожары, лесные дороги, защитные леса, данные лесоустройства и мониторинга. Слои подключаются как WMS через локальный мост, поэтому цвета, обводки и подписи формирует GeoServer портала — так же, как на сайте. Доступны две основы ЕЭКО: ортофотопланы и цифровая топографическая карта. Вторая вкладка загружает векторные объекты с атрибутами по текущему окну карты или охвату слоя, включая породный состав (`tree_species`) лесотаксационных выделов. Используется WFS INTERSECTS с автоматическим дроблением плотных фрагментов по лимиту 1001 объекта, поэтому ограничение ручного полигона 1 км² обходится. Слои НСПД, картоосновы НСПД и OpenStreetMap намеренно не добавляются.
+
+homepage=https://github.com/DanilNewLayer/NL_FGISLK_Layers#readme
+repository=https://github.com/DanilNewLayer/NL_FGISLK_Layers
+tracker=https://github.com/DanilNewLayer/NL_FGISLK_Layers/issues
+license=GPL-2.0
+
+hasProcessingProvider=no
+
+tags=fgislk,forest,les,rosleshoz,wms,geoportal,map
+category=Web
+icon=icon.png
+experimental=False
+deprecated=False
+server=False
+
+changelog=1.1.0 — вкладка «По охвату»: векторные слои с атрибутами по окну карты или охвату слоя, породный состав лесотаксационных выделов (`tree_species`) из attributesinfo, WFS INTERSECTS, адаптивное дробление по 1001 объекту и обход лимита 1 км², дедупликация объектов на границах. 1.0.0 — первый выпуск: 55 WMS-слоёв, две основы ЕЭКО, стили и подписи GeoServer.
