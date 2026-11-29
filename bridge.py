@@ -3,17 +3,20 @@
 
 Зачем мост:
 * GeoServer `pub.fgislk.gov.ru` отдаёт 403, если в User-Agent есть «QGIS»;
-* сертификат сайта не входит в стандартное хранилище QGIS/Windows.
+* сертификат сайта выдан Russian Trusted Sub CA и может отсутствовать
+  в хранилище QGIS/Windows.
 
-Мост слушает 127.0.0.1, проксирует WMS с браузерным User-Agent и
-непроверяемым TLS (публичные слои только читаются), а в GetCapabilities
-переписывает абсолютные ссылки на локальный адрес.
+Мост слушает 127.0.0.1, проксирует WMS с браузерным User-Agent, проверяет
+TLS и только при неизвестном центре сертификации откатывается на резервный
+контекст (публичные слои только читаются), а в GetCapabilities переписывает
+абсолютные ссылки на локальный адрес.
 """
 
 from __future__ import annotations
 
 import gzip
 import http.server
+import logging
 import re
 import socket
 import ssl
@@ -45,6 +48,7 @@ _LEGEND_RE = re.compile(
     r"/plk/geoservermaster/geoserver/(?:ows|wms)?",
     re.IGNORECASE,
 )
+LOGGER = logging.getLogger(__name__)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
@@ -68,6 +72,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def _is_tile(self) -> bool:
         return self.path.startswith(PREFIX + "/tiles/")
+
+    def _open(self, request: urllib.request.Request):
+        """Открывает запрос с проверкой TLS и резервным откатом.
+
+        Штатный контекст проверяет сертификат. Если цепочка не сходится
+        к известному ЦС (например, Russian Trusted Root CA не установлен
+        в хранилище ОС), мост один раз переключается на резервный контекст
+        и дальше работает с ним.
+        """
+        server = self.server
+        if server.tls_strict:
+            try:
+                return server.strict_opener.open(
+                    request, timeout=server.timeout
+                )
+            except urllib.error.URLError as exc:
+                if not _is_certificate_error(exc):
+                    raise
+                server.disable_strict_tls(exc)
+        return server.fallback_opener.open(
+            request, timeout=server.timeout
+        )
 
     def _tile(self, method: str):
         path = self.path.split("?", 1)[0]
@@ -99,7 +125,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             request.add_header("User-Agent", DEFAULT_UA)
             request.add_header("Referer", "https://pub.fgislk.gov.ru/map/")
             request.add_header("Accept", "image/png,image/*;q=0.8,*/*;q=0.5")
-            with self.server.opener.open(request, timeout=self.server.timeout) as response:
+            with self._open(request) as response:
                 data = response.read()
                 status = response.status
                 headers = response.headers
@@ -143,7 +169,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         request.add_header("Accept-Encoding", "identity")
 
         try:
-            response = self.server.opener.open(request, timeout=self.server.timeout)
+            response = self._open(request)
             status = response.status
             headers = response.headers
             data = response.read()
@@ -165,17 +191,13 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if headers.get("Content-Encoding", "").lower() == "gzip":
             try:
                 data = gzip.decompress(data)
-            except OSError:
-                pass
+            except OSError as exc:
+                LOGGER.debug("gzip decompression failed: %s", exc)
 
-        try:
-            log = getattr(self.server, "request_log", None)
-            if log is not None:
-                log.append((self.path, status, len(data)))
-                if len(log) > 200:
-                    del log[:100]
-        except Exception:  # noqa: BLE001
-            pass
+        log = self.server.request_log
+        log.append((self.path, status, len(data)))
+        if len(log) > 200:
+            del log[:100]
 
         content_type = headers.get("Content-Type", "")
         if any(token in content_type.lower() for token in ("xml", "json", "text")):
@@ -199,14 +221,30 @@ def _rewrite(data: bytes, mount_url: str) -> bytes:
     for encoding in ("utf-8", "cp1251"):
         try:
             text = data.decode(encoding)
-            break
         except UnicodeDecodeError:
-            continue
+            text = None
+        else:
+            break
     if text is None:
         return data
     text = _LEGEND_RE.sub(mount_url.rstrip("/") + "/wms", text)
     text = _UPSTREAM_RE.sub(mount_url.rstrip("/"), text)
     return text.encode("utf-8")
+
+
+def _permissive_context() -> ssl.SSLContext:
+    """Резервный TLS-контекст без проверки цепочки и имени хоста."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def _is_certificate_error(exc: urllib.error.URLError) -> bool:
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return True
+    return "CERTIFICATE_VERIFY_FAILED" in str(reason)
 
 
 class BridgeServer(http.server.ThreadingHTTPServer):
@@ -217,13 +255,28 @@ class BridgeServer(http.server.ThreadingHTTPServer):
                  timeout: float = 45.0):
         super().__init__((host, port), _Handler)
         self.timeout = timeout
-        context = ssl._create_unverified_context()
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=context)
+        self._tls_lock = threading.Lock()
+        self.tls_strict = True
+        self.strict_opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=ssl.create_default_context())
+        )
+        self.fallback_opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_permissive_context())
         )
         self.mount_url = f"http://{host}:{self.server_address[1]}{PREFIX}"
         self.request_log = []
         self._thread = None
+
+    def disable_strict_tls(self, exc: BaseException) -> None:
+        with self._tls_lock:
+            if not self.tls_strict:
+                return
+            self.tls_strict = False
+        LOGGER.warning(
+            "TLS verification for pub.fgislk.gov.ru is unavailable (%s); "
+            "the bridge falls back to an unverified context",
+            exc,
+        )
 
     def start(self):
         self._thread = threading.Thread(

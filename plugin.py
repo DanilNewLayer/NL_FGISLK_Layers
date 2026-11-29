@@ -57,8 +57,12 @@ class FgislkLayersPlugin:
         if self.bridge is not None:
             try:
                 self.bridge.stop()
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                QgsMessageLog.logMessage(
+                    f"Не удалось остановить WMS-мост: {exc}",
+                    config.PLUGIN_NAME,
+                    Qgis.MessageLevel.Warning,
+                )
             self.bridge = None
 
     def run(self):

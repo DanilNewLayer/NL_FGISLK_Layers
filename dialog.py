@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 from qgis.core import QgsProject, QgsSettings
@@ -234,15 +235,17 @@ class FgislkLayersDialog(QDialog):
         self._log("WMS-стили и подписи — GeoServer портала; ЕЭКО — отдельно.")
         self._log("Векторные слои: WFS INTERSECTS; лимит 1001 объекта обходится дроблением.")
         self.status_label.setText("Отметьте слои и выберите режим загрузки.")
-        try:
-            self.iface.mapCanvas().extentsChanged.connect(self._update_extent_info)
-        except (AttributeError, TypeError):
-            pass
-        try:
-            QgsProject.instance().layersAdded.connect(self._reload_project_layers)
-            QgsProject.instance().layersRemoved.connect(self._reload_project_layers)
-        except (AttributeError, TypeError):
-            pass
+        with contextlib.suppress(AttributeError, TypeError):
+            self.iface.mapCanvas().extentsChanged.connect(
+                self._update_extent_info
+            )
+        with contextlib.suppress(AttributeError, TypeError):
+            QgsProject.instance().layersAdded.connect(
+                self._reload_project_layers
+            )
+            QgsProject.instance().layersRemoved.connect(
+                self._reload_project_layers
+            )
 
     def _reset_checks(self):
         for panel in (self.wms_panel, self.vector_panel):
@@ -315,11 +318,9 @@ class FgislkLayersDialog(QDialog):
         self.tabs.setObjectName("MainTabs")
         self.tabs.setDocumentMode(True)
         self.tabs.setUsesScrollButtons(False)
-        try:
+        with contextlib.suppress(AttributeError):
             self.tabs.tabBar().setExpanding(False)
             self.tabs.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
-        except AttributeError:
-            pass
         self.tabs.addTab(self._build_wms_tab(), "WMS-слои ФГИС ЛК")
         self.tabs.addTab(self._build_vector_tab(), "Векторные слои ФГИС ЛК")
         root.addWidget(self.tabs, 1)
@@ -842,11 +843,14 @@ class FgislkLayersDialog(QDialog):
                 self._log(f"• {layer.title} — объектов в охвате нет")
                 continue
 
+            build_failed = False
             try:
                 vectors = build_vector_layers(layer, result.features)
             except Exception as exc:  # noqa: BLE001
+                build_failed = True
                 failed += 1
                 self._log(f"✗ {layer.title} — ошибка сборки: {exc}")
+            if build_failed:
                 continue
             if not vectors:
                 empty += 1

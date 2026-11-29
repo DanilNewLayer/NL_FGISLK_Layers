@@ -7,13 +7,16 @@ import json
 from typing import Dict, List, Optional, Tuple
 
 from qgis.core import (
+    Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsCsException,
     QgsFeature,
     QgsFields,
     QgsGeometry,
     QgsJsonUtils,
     QgsMemoryProviderUtils,
+    QgsMessageLog,
     QgsPalLayerSettings,
     QgsProject,
     QgsTextBufferSettings,
@@ -25,6 +28,7 @@ from qgis.core import (
 from qgis.PyQt.QtGui import QColor, QFont
 
 from .catalog import Layer
+from .config import PLUGIN_NAME
 
 SOURCE_CRS = "EPSG:4087"
 TARGET_CRS = "EPSG:3857"
@@ -210,6 +214,7 @@ def build_vector_layers(layer: Layer, features: List[dict]
             groups[family].append(feature)
 
     result: List[QgsVectorLayer] = []
+    skipped = 0
     multi = sum(1 for family, items in groups.items() if items) > 1
     source = QgsCoordinateReferenceSystem(SOURCE_CRS)
     target = QgsCoordinateReferenceSystem(TARGET_CRS)
@@ -238,13 +243,15 @@ def build_vector_layers(layer: Layer, features: List[dict]
                 continue
             try:
                 geometry.transform(transform)
-            except Exception:  # noqa: BLE001
+            except QgsCsException:
+                reprojected = False
+            else:
+                reprojected = True
+            if not reprojected:
+                skipped += 1
                 continue
             if family == "polygon" and geometry.isMultipart() is False:
-                try:
-                    geometry.convertToMultiType()
-                except Exception:  # noqa: BLE001
-                    pass
+                geometry.convertToMultiType()
             feature = QgsFeature(fields)
             feature.setGeometry(geometry)
             props = item.get("properties") or {}
@@ -274,4 +281,11 @@ def build_vector_layers(layer: Layer, features: List[dict]
         _apply_style(vector, layer, family)
         _apply_labels(vector, layer, fields, family)
         result.append(vector)
+    if skipped:
+        QgsMessageLog.logMessage(
+            f"{layer.title}: пропущено объектов с ошибкой "
+            f"перепроецирования — {skipped}",
+            PLUGIN_NAME,
+            Qgis.MessageLevel.Warning,
+        )
     return result

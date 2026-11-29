@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 PLUGIN_NAME = "NL_FGISLK_Layers"
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.1"
 PLUGIN_TITLE = "Слои ФГИС ЛК"
 
 MENU_NAME = "&Модули newlayer.ru"
@@ -21,7 +21,7 @@ SITE_URL = "https://pub.fgislk.gov.ru/map/"
 
 FOOTER_TEXT = "разработано в градостроительной мастерской «Новый слой»"
 
-# Локальный WMS-мост: браузерный User-Agent и обход сертификата сайта.
+# Локальный WMS-мост: браузерный User-Agent и проверка TLS с откатом.
 BRIDGE_PORT = 8897
 REQUEST_TIMEOUT = 45
 
