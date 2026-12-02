@@ -59,7 +59,15 @@ included.
 
 ## Установка
 
-1. Скачайте `NL_FGISLK_Layers.zip`.
+### Из официального репозитория QGIS
+
+Плагин опубликован в [официальном репозитории QGIS](https://plugins.qgis.org/plugins/NL_FGISLK_Layers/).
+В QGIS откройте **Модули → Управление модулями…**, найдите
+`NL_FGISLK_Layers` и нажмите **Установить**.
+
+### Из ZIP
+
+1. Скачайте `NL_FGISLK_Layers.zip` из [последнего релиза](https://github.com/DanilNewLayer/NL_FGISLK_Layers/releases).
 2. QGIS → **Модули → Управление модулями → Установить из ZIP**.
 3. Выберите ZIP и установите.
 4. Откройте **Модули → Модули newlayer.ru → Слои ФГИС ЛК**.
