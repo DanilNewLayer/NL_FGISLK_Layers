@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 PLUGIN_NAME = "NL_FGISLK_Layers"
-PLUGIN_VERSION = "1.1.1"
+PLUGIN_VERSION = "1.1.2"
 PLUGIN_TITLE = "Слои ФГИС ЛК"
 
 MENU_NAME = "&Модули newlayer.ru"

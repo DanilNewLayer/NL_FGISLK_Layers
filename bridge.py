@@ -48,6 +48,33 @@ _LEGEND_RE = re.compile(
     r"/plk/geoservermaster/geoserver/(?:ows|wms)?",
     re.IGNORECASE,
 )
+# Охваты слоёв в capabilities приходят неполными (охват одного объекта,
+# а иногда и вырожденный 0,0) — см. _expand_layer_bounds.
+WORLD_M = 20037508.342789244
+GEO_WORLD = (-180.0, -85.05112878, 180.0, 85.05112878)
+_EX_BBOX_RE = re.compile(
+    r"<EX_GeographicBoundingBox>.*?</EX_GeographicBoundingBox>", re.S
+)
+_LATLON_RE = re.compile(
+    r'<LatLonBoundingBox\s+minx="[^"]*"\s+miny="[^"]*"'
+    r'\s+maxx="[^"]*"\s+maxy="[^"]*"\s*/>'
+)
+_BBOX_RE = re.compile(
+    r'<BoundingBox\s+(CRS|SRS)="([^"]+)"\s+minx="[^"]*"\s+miny="[^"]*"'
+    r'\s+maxx="[^"]*"\s+maxy="[^"]*"\s*/>'
+)
+_WORLD_EX = (
+    "<EX_GeographicBoundingBox>"
+    "<westBoundLongitude>-180</westBoundLongitude>"
+    "<eastBoundLongitude>180</eastBoundLongitude>"
+    "<southBoundLatitude>-85.05112878</southBoundLatitude>"
+    "<northBoundLatitude>85.05112878</northBoundLatitude>"
+    "</EX_GeographicBoundingBox>"
+)
+_WORLD_LATLON = (
+    '<LatLonBoundingBox minx="-180" miny="-85.05112878"'
+    ' maxx="180" maxy="85.05112878"/>'
+)
 LOGGER = logging.getLogger(__name__)
 
 
@@ -229,7 +256,37 @@ def _rewrite(data: bytes, mount_url: str) -> bytes:
         return data
     text = _LEGEND_RE.sub(mount_url.rstrip("/") + "/wms", text)
     text = _UPSTREAM_RE.sub(mount_url.rstrip("/"), text)
+    if "WMS_Capabilities" in text or "WMT_MS_Capabilities" in text:
+        text = _expand_layer_bounds(text)
     return text.encode("utf-8")
+
+
+def _expand_layer_bounds(text: str) -> str:
+    """Расширяет охваты слоёв в GetCapabilities до мировых.
+
+    GeoServer портала публикует в capabilities охват одного объекта, а для
+    части слоёв — вырожденный охват в точке 0,0. QGIS не отправляет GetMap
+    вне охвата из capabilities, если CRS проекта приходится перепроецировать,
+    поэтому при CRS проекта, отличном от EPSG:3857, слой молча остаётся
+    пустым. Правка охватов в кэпе возвращает рисование при любом CRS.
+    """
+    text = _EX_BBOX_RE.sub(_WORLD_EX, text)
+    text = _LATLON_RE.sub(_WORLD_LATLON, text)
+    return _BBOX_RE.sub(_world_bbox, text)
+
+
+def _world_bbox(match: re.Match) -> str:
+    attribute, crs = match.group(1), match.group(2).upper()
+    if crs in ("CRS:84", "EPSG:4326"):
+        box = GEO_WORLD
+    elif crs in ("EPSG:3857", "EPSG:900913", "EPSG:4087"):
+        box = (-WORLD_M, -WORLD_M, WORLD_M, WORLD_M)
+    else:
+        return match.group(0)
+    return (
+        '<BoundingBox %s="%s" minx="%s" miny="%s" maxx="%s" maxy="%s"/>'
+        % (attribute, match.group(2), *box)
+    )
 
 
 def _permissive_context() -> ssl.SSLContext:

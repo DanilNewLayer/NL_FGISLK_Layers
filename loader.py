@@ -61,8 +61,9 @@ def create_wms_layer(layer: Layer, bridge_url: str, labels: bool = False
     raster = QgsRasterLayer(_wms_uri(bridge_url, layer, style), name, "wms")
     if not raster.isValid():
         return None
-    # GeoServer отдаёт в capabilities охват одного объекта, а не всего слоя.
-    # Без этого QGIS считает, что слой не пересекается с картой, и не шлёт GetMap.
+    # Мост уже расширяет охваты слоёв в GetCapabilities до мировых
+    # (см. bridge._expand_layer_bounds). Здесь остаётся страховка: при CRS
+    # проекта, отличном от EPSG:3857, QGIS иначе не шлёт GetMap вообще.
     raster.setExtent(WORLD_3857)
     raster.setScaleBasedVisibility(False)
     raster.setCustomProperty("fgislk_layer", layer.name)

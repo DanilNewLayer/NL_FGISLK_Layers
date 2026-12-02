@@ -3,7 +3,7 @@ name=NL_FGISLK_Layers
 qgisMinimumVersion=3.22
 qgisMaximumVersion=3.99
 description=Forest layers of the public FGIS LK map (pub.fgislk.gov.ru): 55 WMS layers in 4 sections with the portal's colours, outlines and labels, two EEKO basemaps, and vector loading with attributes by map or layer extent, including tree species (`tree_species`) for taxation units. The 1 km² manual-selection limit is bypassed by adaptive WFS tiling. NSPD layers and OpenStreetMap are not included.
-version=1.1.1
+version=1.1.2
 author=Architect Danil Marzaev
 email=newlayer@ro.ru
 
@@ -23,4 +23,4 @@ experimental=False
 deprecated=False
 server=False
 
-changelog=1.1.1 — исправлены замечания сканера QGIS: TLS-сертификат сайта проверяется (с откатом только при неизвестном ЦС), MD5 заменён на SHA-256, ошибки перепроецирования и остановки моста логируются вместо тихого игнорирования. 1.1.0 — вкладка «По охвату»: векторные слои с атрибутами по окну карты или охвату слоя, породный состав лесотаксационных выделов (`tree_species`) из attributesinfo, WFS INTERSECTS, адаптивное дробление по 1001 объекту и обход лимита 1 км², дедупликация объектов на границах. 1.0.0 — первый выпуск: 55 WMS-слоёв, две основы ЕЭКО, стили и подписи GeoServer.
+changelog=1.1.2 — WMS-слои больше не пропадают в проектах с CRS, отличным от EPSG:3857: мост расширяет неполные и вырожденные охваты слоёв в GetCapabilities до мировых (портал публиковал охват одного объекта или точку 0,0, из-за чего QGIS не отправлял GetMap). 1.1.1 — исправлены замечания сканера QGIS: TLS-сертификат сайта проверяется (с откатом только при неизвестном ЦС), MD5 заменён на SHA-256, ошибки перепроецирования и остановки моста логируются вместо тихого игнорирования. 1.1.0 — вкладка «По охвату»: векторные слои с атрибутами по окну карты или охвату слоя, породный состав лесотаксационных выделов (`tree_species`) из attributesinfo, WFS INTERSECTS, адаптивное дробление по 1001 объекту и обход лимита 1 км², дедупликация объектов на границах. 1.0.0 — первый выпуск: 55 WMS-слоёв, две основы ЕЭКО, стили и подписи GeoServer.
