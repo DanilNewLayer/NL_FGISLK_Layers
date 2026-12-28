@@ -32,6 +32,22 @@ from .config import PLUGIN_NAME
 
 SOURCE_CRS = "EPSG:4087"
 TARGET_CRS = "EPSG:3857"
+# Портал помечает ответ EPSG:4087, но его координаты соответствуют
+# сферической Equidistant Cylindrical радиуса 6378137 м. В PROJ 9.8+
+# встроенный EPSG:4087 считается по эллипсоиду, поэтому для исходных
+# координат нужна явная сферическая проекция.
+PORTAL_SOURCE_PROJ = (
+    "+proj=eqc +lat_ts=0 +lat_0=0 +lon_0=0 +x_0=0 +y_0=0 "
+    "+R=6378137 +units=m +no_defs +type=crs"
+)
+
+
+def portal_source_crs() -> QgsCoordinateReferenceSystem:
+    """Возвращает сферическую СК, в которой портал отдаёт геометрию WFS."""
+    crs = QgsCoordinateReferenceSystem.fromProj(PORTAL_SOURCE_PROJ)
+    if not crs.isValid():
+        raise RuntimeError("не удалось создать СК ответа портала")
+    return crs
 
 
 def geometry_family(geometry: dict) -> str:
@@ -104,7 +120,14 @@ def _build_fields(features: List[dict], layer: Layer) -> QgsFields:
         props.remove("tree_species")
         position = props.index("label_name") + 1 if "label_name" in props else 0
         props.insert(position, "tree_species")
-    reserved = {"wfs_id", "layer_name", "layer_title", "source_crs"}
+    reserved = {
+        "wfs_id",
+        "layer_name",
+        "layer_title",
+        "source_crs",
+        "source_x",
+        "source_y",
+    }
     for key in props:
         if key in reserved:
             continue
@@ -117,6 +140,8 @@ def _build_fields(features: List[dict], layer: Layer) -> QgsFields:
     fields.append(QgsField("layer_name", QVariant.String))
     fields.append(QgsField("layer_title", QVariant.String))
     fields.append(QgsField("source_crs", QVariant.String))
+    fields.append(QgsField("source_x", QVariant.Double))
+    fields.append(QgsField("source_y", QVariant.Double))
     return fields
 
 
@@ -216,7 +241,7 @@ def build_vector_layers(layer: Layer, features: List[dict]
     result: List[QgsVectorLayer] = []
     skipped = 0
     multi = sum(1 for family, items in groups.items() if items) > 1
-    source = QgsCoordinateReferenceSystem(SOURCE_CRS)
+    source = portal_source_crs()
     target = QgsCoordinateReferenceSystem(TARGET_CRS)
     transform = QgsCoordinateTransform(source, target, QgsProject.instance())
 
@@ -238,9 +263,21 @@ def build_vector_layers(layer: Layer, features: List[dict]
             continue
         out_features = []
         for item in items:
-            geometry = _geometry_from_json(item.get("geometry") or {})
-            if geometry.isNull() or geometry.isEmpty():
+            original = _geometry_from_json(item.get("geometry") or {})
+            if original.isNull() or original.isEmpty():
                 continue
+            # Берём координату представительной точки до пересчёта:
+            # для точечного объекта это его X/Y, для линии или полигона —
+            # координаты центроида исходной геометрии.
+            original_centroid = original.centroid()
+            original_point = original_centroid.asPoint()
+            source_x = (
+                original_point.x() if not original_centroid.isEmpty() else None
+            )
+            source_y = (
+                original_point.y() if not original_centroid.isEmpty() else None
+            )
+            geometry = QgsGeometry(original)
             try:
                 geometry.transform(transform)
             except QgsCsException:
@@ -264,6 +301,10 @@ def build_vector_layers(layer: Layer, features: List[dict]
                     value = layer.title
                 elif key == "source_crs":
                     value = SOURCE_CRS
+                elif key == "source_x":
+                    value = source_x
+                elif key == "source_y":
+                    value = source_y
                 else:
                     value = props.get(key)
                 feature.setAttribute(key, value)

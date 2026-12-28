@@ -1,35 +1,35 @@
 # Публикация NL_FGISLK_Layers
 
-Версия `1.1.1`, лицензия GPL-2.0.
+Версия `1.2.0`, лицензия GPL-2.0.
 
 ## GitHub
 
 Публичный репозиторий: <https://github.com/DanilNewLayer/NL_FGISLK_Layers>.
-Ветка `main` и тег `v1.1.1` публикуются из локальной копии:
+Ветка `main` и тег `v1.2.0` публикуются из локальной копии:
 
 ```powershell
-cd "C:\Users\62209\OneDrive\Documents\deepseek-harness\default-workspace\NL_FGISLK_Layers"
+cd "<путь к локальной копии NL_FGISLK_Layers>"
 
 git remote -v
 git push origin main
-git push origin v1.1.1
+git push origin v1.2.0
 ```
 
-Тег `v1.1.1` запускает `.github/workflows/release.yml`: проверка
+Тег `v1.2.0` запускает `.github/workflows/release.yml`: проверка
 `metadata.txt`, сборка `NL_FGISLK_Layers.zip`, проверка ZIP и Release.
 
 ## QGIS Plugins
 
 1. Откройте <https://plugins.qgis.org/plugins/add/>.
 2. Загрузите `NL_FGISLK_Layers.zip` (без версии в имени).
-3. Проверьте `metadata.txt`, версию `1.1.1`, автора и email.
+3. Проверьте `metadata.txt`, версию `1.2.0`, автора и email.
 4. Отправьте на проверку.
 
 ## Проверка
 
 ```powershell
 python .github/scripts/validate_plugin.py `
-    --zip NL_FGISLK_Layers.zip --expected-version 1.1.1
+    --zip NL_FGISLK_Layers.zip --expected-version 1.2.0
 ```
 
 ZIP должен содержать одну папку `NL_FGISLK_Layers`, без `.git`, `.github`,
@@ -43,5 +43,7 @@ ZIP должен содержать одну папку `NL_FGISLK_Layers`, бе
 - по умолчанию все галочки слоёв, основ ЕЭКО и атрибутов сняты;
 - WMS-слои рисуются с цветами и подписями сайта;
 - векторные слои загружаются по окну карты или охвату слоя;
+- векторные слои лежат в EPSG:3857 и совпадают с рабочими слоями проекта;
+- `source_x`/`source_y` содержат исходные координаты до пересчёта;
 - лимит 1 км² обходится дроблением WFS-фрагментов;
 - поле `tree_species` имеет латинский псевдоним `Species composition`.
